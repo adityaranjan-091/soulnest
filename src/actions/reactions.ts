@@ -2,18 +2,19 @@
 
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { ReactionType } from "@prisma/client";
+import { NotificationType, ReactionType } from "@prisma/client";
+import { getCurrentDbUserId, requireDbUserId } from "@/lib/supabase/profile";
+import { createNotification } from "@/lib/notifications";
 
 const toggleReactionSchema = z.object({
   postId: z.string().min(1, "Post ID is required"),
-  userId: z.string().min(1, "User ID is required"),
   type: z.nativeEnum(ReactionType),
 });
 
 export type ToggleReactionInput = z.infer<typeof toggleReactionSchema>;
 
 /**
- * Toggles a soulful reaction on a story.
+ * Toggles a soulful reaction on a story for the authenticated user.
  */
 export async function toggleReactionAction(input: ToggleReactionInput) {
   const parsed = toggleReactionSchema.safeParse(input);
@@ -21,7 +22,18 @@ export async function toggleReactionAction(input: ToggleReactionInput) {
     return { success: false, error: "Invalid reaction input" };
   }
 
-  const { postId, userId, type } = parsed.data;
+  let userId: string;
+  try {
+    userId = await requireDbUserId();
+  } catch {
+    return { success: false, error: "Please sign in to share a soulful reaction." };
+  }
+
+  const { postId, type } = parsed.data;
+
+  if (postId.startsWith("sample-")) {
+    return { success: false, error: "Reactions are enabled on published sanctuary stories." };
+  }
 
   try {
     const existing = await db.reaction.findUnique({
@@ -39,30 +51,62 @@ export async function toggleReactionAction(input: ToggleReactionInput) {
         where: { id: existing.id },
       });
       return { success: true, active: false, type };
-    } else {
-      await db.reaction.create({
-        data: {
-          userId,
-          postId,
-          type,
-        },
-      });
-      return { success: true, active: true, type };
     }
+
+    await db.reaction.create({
+      data: {
+        userId,
+        postId,
+        type,
+      },
+    });
+
+    const [post, actor] = await Promise.all([
+      db.post.findUnique({
+        where: { id: postId },
+        select: { authorId: true, title: true, slug: true },
+      }),
+      db.user.findUnique({
+        where: { id: userId },
+        select: { displayName: true },
+      }),
+    ]);
+
+    if (post && actor) {
+      const label =
+        type === ReactionType.TOUCHED_SOUL
+          ? "felt touched by"
+          : type === ReactionType.MADE_ME_THINK
+            ? "found thought in"
+            : "bookmarked";
+      await createNotification({
+        recipientId: post.authorId,
+        actorId: userId,
+        type: NotificationType.REACTION,
+        title: "New reaction on your story",
+        message: `${actor.displayName} ${label} "${post.title}".`,
+        href: `/story/${post.slug}`,
+      });
+    }
+
+    return { success: true, active: true, type };
   } catch (error) {
     console.error("[toggleReactionAction] Error:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to record reaction",
+      error: "Failed to record reaction. Please try again.",
     };
   }
 }
 
 /**
- * Fetches all stories bookmarked as RAINY_DAY_BOOKMARK by a specific reader.
+ * Fetches all stories bookmarked as RAINY_DAY_BOOKMARK by the authenticated reader.
  */
-export async function getUserBookmarks(userId: string) {
+export async function getUserBookmarks() {
   try {
+    const userId = await getCurrentDbUserId();
+    if (!userId) return [];
+
     const reactions = await db.reaction.findMany({
       where: {
         userId,
@@ -96,4 +140,3 @@ export async function getUserBookmarks(userId: string) {
     return [];
   }
 }
-

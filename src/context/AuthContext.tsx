@@ -6,18 +6,11 @@ import React, {
   useEffect,
   useState,
   useCallback,
+  useMemo,
   ReactNode,
 } from "react";
-import {
-  User as FirebaseUser,
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  signInWithPopup,
-  signOut,
-  updateProfile,
-} from "firebase/auth";
-import { auth, googleProvider } from "@/lib/firebase/config";
+import type { User as SupabaseUser } from "@supabase/supabase-js";
+import { createClient } from "@/lib/supabase/client";
 import {
   syncUserWithDb,
   getDbUserProfile,
@@ -31,6 +24,7 @@ export interface DbUserProfile {
   email: string;
   bio?: string | null;
   avatarUrl?: string | null;
+  interests: string[];
 }
 
 interface RegisterParams {
@@ -40,13 +34,21 @@ interface RegisterParams {
   username: string;
 }
 
+interface AuthResult {
+  success: boolean;
+  error?: string;
+  needsEmailConfirmation?: boolean;
+}
+
 interface AuthContextType {
-  user: FirebaseUser | null;
+  user: SupabaseUser | null;
   dbUser: DbUserProfile | null;
   loading: boolean;
-  loginWithEmail: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
-  registerWithEmail: (params: RegisterParams) => Promise<{ success: boolean; error?: string }>;
-  loginWithGoogle: () => Promise<{ success: boolean; error?: string }>;
+  profileError: string | null;
+  loginWithEmail: (email: string, password: string) => Promise<AuthResult>;
+  registerWithEmail: (params: RegisterParams) => Promise<AuthResult>;
+  resetPassword: (email: string) => Promise<AuthResult>;
+  updatePassword: (password: string) => Promise<AuthResult>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -54,23 +56,29 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<FirebaseUser | null>(null);
+  const supabase = useMemo(() => createClient(), []);
+  const [user, setUser] = useState<SupabaseUser | null>(null);
   const [dbUser, setDbUser] = useState<DbUserProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [profileError, setProfileError] = useState<string | null>(null);
 
-  // Sync or fetch DB profile for the active Firebase user
-  const syncProfile = useCallback(async (fbUser: FirebaseUser) => {
+  const syncProfile = useCallback(async (authUser: SupabaseUser) => {
+    setProfileError(null);
     try {
-      let profile = await getDbUserProfile(fbUser.uid);
+      let profile = await getDbUserProfile();
       if (!profile) {
-        // Sync profile into Supabase PostgreSQL via Prisma
+        const meta = authUser.user_metadata ?? {};
         const syncRes = await syncUserWithDb({
-          uid: fbUser.uid,
-          email: fbUser.email || "",
-          displayName: fbUser.displayName || null,
-          avatarUrl: fbUser.photoURL || null,
+          displayName:
+            typeof meta.display_name === "string"
+              ? meta.display_name
+              : typeof meta.full_name === "string"
+                ? meta.full_name
+                : null,
+          username: typeof meta.username === "string" ? meta.username : null,
         });
-        if (syncRes.success && syncRes.user) {
+
+        if (syncRes.success) {
           profile = {
             id: syncRes.user.id,
             username: syncRes.user.username,
@@ -78,12 +86,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             email: syncRes.user.email,
             bio: syncRes.user.bio,
             avatarUrl: syncRes.user.avatarUrl,
+            interests: syncRes.user.interests ?? [],
           };
+        } else {
+          setProfileError(syncRes.error || "Unable to load your profile.");
         }
       }
       setDbUser(profile);
     } catch (err) {
       console.error("[AuthProvider] Profile sync error:", err);
+      setProfileError("Unable to sync your profile right now.");
     }
   }, []);
 
@@ -94,28 +106,83 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user, syncProfile]);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-      setUser(currentUser);
-      if (currentUser) {
-        await syncProfile(currentUser);
-      } else {
-        setDbUser(null);
+    let mounted = true;
+
+    async function initAuth() {
+      try {
+        const {
+          data: { user: currentUser },
+        } = await supabase.auth.getUser();
+
+        if (!mounted) return;
+        setUser(currentUser);
+        if (currentUser) {
+          await syncProfile(currentUser);
+        } else {
+          setDbUser(null);
+        }
+      } catch (err) {
+        console.error("[AuthProvider] Initial auth error:", err);
+        if (mounted) {
+          setUser(null);
+          setDbUser(null);
+        }
+      } finally {
+        if (mounted) {
+          setLoading(false);
+        }
       }
-      setLoading(false);
+    }
+
+    void initAuth();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!mounted) return;
+      const nextUser = session?.user ?? null;
+      setUser(nextUser);
+
+      if (!nextUser) {
+        setDbUser(null);
+        setProfileError(null);
+        setLoading(false);
+        return;
+      }
+
+      if (event === "SIGNED_IN" || event === "USER_UPDATED" || event === "TOKEN_REFRESHED") {
+        setTimeout(() => {
+          if (mounted) {
+            void syncProfile(nextUser).finally(() => {
+              if (mounted) setLoading(false);
+            });
+          }
+        }, 0);
+      }
     });
 
-    return () => unsubscribe();
-  }, [syncProfile]);
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, [supabase, syncProfile]);
 
-  const loginWithEmail = async (email: string, password: string) => {
-    try {
-      const res = await signInWithEmailAndPassword(auth, email, password);
-      await syncProfile(res.user);
-      return { success: true };
-    } catch (err: unknown) {
-      const message = getFriendlyErrorMessage(err);
-      return { success: false, error: message };
+  const loginWithEmail = async (email: string, password: string): Promise<AuthResult> => {
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    });
+
+    if (error) {
+      return { success: false, error: getFriendlyErrorMessage(error) };
     }
+
+    if (data.user) {
+      setUser(data.user);
+      await syncProfile(data.user);
+    }
+
+    return { success: true };
   };
 
   const registerWithEmail = async ({
@@ -123,71 +190,98 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     password,
     displayName,
     username,
-  }: RegisterParams) => {
-    try {
-      // Validate handle availability in Supabase DB first
-      const check = await checkUsernameAvailability(username);
-      if (!check.available) {
-        return {
-          success: false,
-          error: check.message || "That username handle is already claimed in our sanctuary.",
-        };
-      }
+  }: RegisterParams): Promise<AuthResult> => {
+    const cleanDisplayName = displayName.trim();
+    const cleanUsername = username.trim().toLowerCase();
 
-      // Create Firebase Auth user
-      const credential = await createUserWithEmailAndPassword(auth, email, password);
-      
-      // Update display name in Firebase Auth
-      await updateProfile(credential.user, {
-        displayName: displayName.trim(),
-      });
-
-      // Synchronize immediately to Supabase DB via Prisma
-      const syncResult = await syncUserWithDb({
-        uid: credential.user.uid,
-        email,
-        displayName: displayName.trim(),
-        username: username.trim().toLowerCase(),
-      });
-
-      if (!syncResult.success) {
-        console.warn("[Register] DB sync warning:", syncResult.error);
-      }
-
-      if (syncResult.user) {
-        setDbUser({
-          id: syncResult.user.id,
-          username: syncResult.user.username,
-          displayName: syncResult.user.displayName,
-          email: syncResult.user.email,
-          bio: syncResult.user.bio,
-          avatarUrl: syncResult.user.avatarUrl,
-        });
-      }
-
-      return { success: true };
-    } catch (err: unknown) {
-      const message = getFriendlyErrorMessage(err);
-      return { success: false, error: message };
+    const check = await checkUsernameAvailability(cleanUsername);
+    if (!check.available) {
+      return {
+        success: false,
+        error: check.message || "That username handle is already claimed in our sanctuary.",
+      };
     }
+
+    const emailRedirectTo =
+      typeof window !== "undefined" ? `${window.location.origin}/auth/callback` : undefined;
+
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        emailRedirectTo,
+        data: {
+          display_name: cleanDisplayName,
+          full_name: cleanDisplayName,
+          username: cleanUsername,
+        },
+      },
+    });
+
+    if (error) {
+      return { success: false, error: getFriendlyErrorMessage(error) };
+    }
+
+    if (!data.session || !data.user) {
+      return { success: true, needsEmailConfirmation: true };
+    }
+
+    setUser(data.user);
+
+    const syncResult = await syncUserWithDb({
+      displayName: cleanDisplayName,
+      username: cleanUsername,
+    });
+
+    if (syncResult.success) {
+      setDbUser({
+        id: syncResult.user.id,
+        username: syncResult.user.username,
+        displayName: syncResult.user.displayName,
+        email: syncResult.user.email,
+        bio: syncResult.user.bio,
+        avatarUrl: syncResult.user.avatarUrl,
+        interests: syncResult.user.interests ?? [],
+      });
+    } else {
+      console.warn("[Register] DB sync warning:", syncResult.error);
+      setProfileError(syncResult.error || "Profile sync pending.");
+    }
+
+    return { success: true };
   };
 
-  const loginWithGoogle = async () => {
-    try {
-      const result = await signInWithPopup(auth, googleProvider);
-      await syncProfile(result.user);
-      return { success: true };
-    } catch (err: unknown) {
-      const message = getFriendlyErrorMessage(err);
-      return { success: false, error: message };
+  const resetPassword = async (email: string): Promise<AuthResult> => {
+    const redirectTo =
+      typeof window !== "undefined"
+        ? `${window.location.origin}/auth/callback?next=${encodeURIComponent("/reset-password")}`
+        : undefined;
+
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo,
+    });
+
+    if (error) {
+      return { success: false, error: getFriendlyErrorMessage(error) };
     }
+
+    return { success: true };
+  };
+
+  const updatePassword = async (password: string): Promise<AuthResult> => {
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) {
+      return { success: false, error: getFriendlyErrorMessage(error) };
+    }
+    return { success: true };
   };
 
   const logout = async () => {
     try {
-      await signOut(auth);
+      await supabase.auth.signOut();
       setUser(null);
       setDbUser(null);
+      setProfileError(null);
     } catch (err) {
       console.error("[AuthProvider] Logout error:", err);
     }
@@ -199,9 +293,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         dbUser,
         loading,
+        profileError,
         loginWithEmail,
         registerWithEmail,
-        loginWithGoogle,
+        resetPassword,
+        updatePassword,
         logout,
         refreshProfile,
       }}
@@ -219,35 +315,37 @@ export function useAuth() {
   return context;
 }
 
-/**
- * Translates Firebase cryptic auth errors into calming, soulful human messages.
- */
 function getFriendlyErrorMessage(err: unknown): string {
-  if (typeof err !== "object" || err === null || !("code" in err)) {
+  if (typeof err !== "object" || err === null) {
     return "An unexpected quiet error occurred. Please try again.";
   }
 
-  const code = (err as { code: string }).code;
+  const code = "code" in err && typeof err.code === "string" ? err.code : "";
+  const message =
+    "message" in err && typeof err.message === "string" ? err.message : "";
+  const lower = message.toLowerCase();
 
-  switch (code) {
-    case "auth/invalid-credential":
-    case "auth/wrong-password":
-    case "auth/user-not-found":
-      return "We could not find an account matching those credentials. Please check your email and password.";
-    case "auth/email-already-in-use":
-      return "An account with this email address already finds its home here. Please sign in instead.";
-    case "auth/weak-password":
-      return "Your password is too short. Please choose a password with at least 6 characters.";
-    case "auth/invalid-email":
-      return "Please enter a valid, peaceful email address.";
-    case "auth/popup-closed-by-user":
-      return "The sign-in window was closed before completion.";
-    case "auth/too-many-requests":
-      return "Too many attempts from this sanctuary. Please pause for a moment and try again.";
-    case "auth/network-request-failed":
-      return "Unable to reach the sanctuary servers. Please check your connection.";
-    default:
-      return (err as { message?: string }).message || "Unable to complete request. Please try again.";
+  if (code === "invalid_credentials" || lower.includes("invalid login credentials")) {
+    return "We could not find an account matching those credentials. Please check your email and password.";
   }
-}
+  if (code === "email_not_confirmed" || lower.includes("email not confirmed")) {
+    return "Please confirm your email address via the link we sent to your inbox before signing in.";
+  }
+  if (code === "user_already_exists" || lower.includes("already registered")) {
+    return "An account with this email address already finds its home here. Please sign in instead.";
+  }
+  if (code === "weak_password" || lower.includes("password should be at least")) {
+    return "Your password is too short. Please choose a password with at least 6 characters.";
+  }
+  if (code === "over_request_rate_limit" || code === "over_email_send_rate_limit") {
+    return "Too many attempts from this sanctuary. Please pause for a moment and try again.";
+  }
+  if (code === "validation_failed" || lower.includes("invalid email")) {
+    return "Please enter a valid, peaceful email address.";
+  }
+  if (lower.includes("failed to fetch") || lower.includes("network")) {
+    return "Unable to reach the sanctuary servers. Please check your connection.";
+  }
 
+  return message || "Unable to complete request. Please try again.";
+}

@@ -2,153 +2,111 @@
 
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { getAuthenticatedUser } from "@/lib/supabase/server";
+import { findDbUserForAuthUser, syncAuthUserWithDb } from "@/lib/supabase/profile";
 
-const syncUserSchema = z.object({
-  uid: z.string().min(1, "UID is required"),
-  email: z.string().email("A valid email address is required"),
-  displayName: z.string().max(100).optional().nullable(),
-  avatarUrl: z.string().url().optional().nullable().or(z.literal("")),
-  username: z
-    .string()
-    .min(3, "Username must be at least 3 characters")
-    .max(30, "Username must be at most 30 characters")
-    .regex(/^[a-zA-Z0-9_]+$/, "Username can only contain letters, numbers, and underscores")
-    .optional()
-    .nullable(),
-});
+const usernameSchema = z
+  .string()
+  .trim()
+  .min(3, "Username must be at least 3 characters")
+  .max(30, "Username must be at most 30 characters")
+  .regex(/^[a-zA-Z0-9_]+$/, "Username can only contain letters, numbers, and underscores");
 
-export type SyncUserInput = z.infer<typeof syncUserSchema>;
+const syncProfileOverridesSchema = z
+  .object({
+    displayName: z.string().trim().min(1).max(100).optional().nullable(),
+    username: usernameSchema.optional().nullable(),
+  })
+  .optional();
 
-/**
- * Ensures a unique username handle in the database.
- */
-async function generateUniqueUsername(preferred: string, email: string): Promise<string> {
-  const base = preferred.trim().toLowerCase().replace(/[^a-z0-9_]/g, "") || email.split("@")[0].toLowerCase().replace(/[^a-z0-9_]/g, "") || "soul";
-  
-  let candidate = base;
-  let counter = 1;
-
-  while (true) {
-    const existing = await db.user.findUnique({
-      where: { username: candidate },
-      select: { id: true },
-    });
-
-    if (!existing) {
-      return candidate;
-    }
-
-    candidate = `${base}${counter}`;
-    counter++;
-  }
-}
+export type SyncUserInput = z.infer<typeof syncProfileOverridesSchema>;
 
 /**
- * Synchronizes a Firebase Authenticated user into the Supabase PostgreSQL database via Prisma.
+ * Synchronizes the currently authenticated Supabase Auth user into PostgreSQL via Prisma.
+ * Identity (id, email, avatar) is always derived from the verified Supabase session cookie.
  */
-export async function syncUserWithDb(input: SyncUserInput) {
-  const result = syncUserSchema.safeParse(input);
-  if (!result.success) {
+export async function syncUserWithDb(input?: SyncUserInput) {
+  const parsed = syncProfileOverridesSchema.safeParse(input);
+  if (!parsed.success) {
     return {
-      success: false,
-      error: result.error.issues[0]?.message || "Invalid input data",
+      success: false as const,
+      error: parsed.error.issues[0]?.message || "Invalid profile data",
     };
   }
 
-  const { uid, email, displayName, avatarUrl, username } = result.data;
-
   try {
-    // Check if user already exists by email or id
-    const existingUser = await db.user.findFirst({
-      where: {
-        OR: [{ id: uid }, { email }],
-      },
-    });
-
-    if (existingUser) {
-      const updated = await db.user.update({
-        where: { id: existingUser.id },
-        data: {
-          displayName: displayName || existingUser.displayName,
-          avatarUrl: avatarUrl || existingUser.avatarUrl,
-        },
-      });
-      return { success: true, user: updated };
+    const authUser = await getAuthenticatedUser();
+    if (!authUser) {
+      return { success: false as const, error: "Please sign in to continue." };
     }
 
-    // New user: ensure unique username and create profile in Supabase
-    const finalUsername = await generateUniqueUsername(username || "", email);
-    const fallbackDisplayName = displayName?.trim() || finalUsername;
-
-    const created = await db.user.create({
-      data: {
-        id: uid,
-        email,
-        username: finalUsername,
-        displayName: fallbackDisplayName,
-        avatarUrl: avatarUrl || null,
-      },
+    return await syncAuthUserWithDb(authUser, {
+      displayName: parsed.data?.displayName,
+      username: parsed.data?.username,
     });
-
-    return { success: true, user: created };
   } catch (error) {
     console.error("[syncUserWithDb] Error:", error);
     return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to sync user with database",
+      success: false as const,
+      error: "Failed to sync your profile. Please try again.",
     };
   }
 }
 
 /**
- * Check if a username is available in the Supabase PostgreSQL database.
+ * Check if a username is available in the PostgreSQL database.
  */
 export async function checkUsernameAvailability(username: string) {
-  const usernameSchema = z
-    .string()
-    .min(3)
-    .max(30)
-    .regex(/^[a-zA-Z0-9_]+$/);
-
   const parsed = usernameSchema.safeParse(username);
   if (!parsed.success) {
-    return { available: false, message: "Username must be 3-30 letters, numbers, or underscores." };
+    return {
+      available: false,
+      error: false,
+      message: "Username must be 3-30 letters, numbers, or underscores.",
+    };
   }
 
   try {
     const existing = await db.user.findUnique({
-      where: { username: username.toLowerCase() },
+      where: { username: parsed.data.toLowerCase() },
       select: { id: true },
     });
 
-    return { available: !existing };
+    return { available: !existing, error: false };
   } catch (err) {
-    console.error("[checkUsernameAvailability] Error:", err);
-    // Graceful fallback to avoid blocking signup if DB is momentarily reconnecting
-    return { available: true };
+    const code =
+      typeof err === "object" && err !== null && "code" in err
+        ? String((err as { code?: unknown }).code)
+        : "UNKNOWN";
+    console.error(`[checkUsernameAvailability] DB Error (${code}):`, err);
+
+    const message =
+      code === "P1000"
+        ? "Database authentication failed. Please check DATABASE_URL credentials in .env."
+        : code === "P1001"
+          ? "Cannot reach the database server. Check your Supabase project status and DATABASE_URL."
+          : code === "P2021"
+            ? "Database tables are not initialized yet. Run npx prisma db push."
+            : "Unable to verify username availability right now. Please try again.";
+
+    return {
+      available: false,
+      error: true,
+      message,
+    };
   }
 }
 
 /**
- * Fetch the Prisma user profile corresponding to a Firebase UID.
+ * Fetches the Prisma user profile for the currently authenticated Supabase session.
  */
-export async function getDbUserProfile(uid: string) {
-  if (!uid) return null;
+export async function getDbUserProfile() {
   try {
-    return await db.user.findUnique({
-      where: { id: uid },
-      select: {
-        id: true,
-        username: true,
-        displayName: true,
-        email: true,
-        bio: true,
-        avatarUrl: true,
-      },
-    });
+    const authUser = await getAuthenticatedUser();
+    if (!authUser) return null;
+    return await findDbUserForAuthUser(authUser);
   } catch (error) {
     console.error("[getDbUserProfile] Error:", error);
     return null;
   }
 }
-

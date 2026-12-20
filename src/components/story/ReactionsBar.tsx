@@ -41,7 +41,6 @@ export function ReactionsBar({
 
     const res = await toggleReactionAction({
       postId,
-      userId: dbUser.id,
       type,
     });
 

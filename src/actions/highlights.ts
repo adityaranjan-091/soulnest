@@ -2,20 +2,22 @@
 
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { getCurrentDbUserId, requireDbUserId } from "@/lib/supabase/profile";
 
 const createHighlightSchema = z.object({
   postId: z.string().min(1, "Post ID is required"),
-  userId: z.string().min(1, "User ID is required"),
-  text: z.string().min(3, "Highlighted text must be at least 3 characters").max(2000),
-  note: z.string().max(1000).optional().nullable(),
+  text: z.string().trim().min(3, "Highlighted text must be at least 3 characters").max(2000),
+  note: z.string().trim().max(1000).optional().nullable(),
   startOffset: z.number().int().nonnegative().default(0),
   endOffset: z.number().int().nonnegative().default(0),
 });
 
+const highlightIdSchema = z.string().min(1, "Highlight ID is required");
+
 export type CreateHighlightInput = z.infer<typeof createHighlightSchema>;
 
 /**
- * Saves a passage highlight and personal reflection into the reader's Soulbook.
+ * Saves a passage highlight and personal reflection into the authenticated reader's Soulbook.
  */
 export async function saveHighlightAction(input: CreateHighlightInput) {
   const parsed = createHighlightSchema.safeParse(input);
@@ -23,7 +25,14 @@ export async function saveHighlightAction(input: CreateHighlightInput) {
     return { success: false, error: parsed.error.issues[0]?.message || "Invalid highlight" };
   }
 
-  const { postId, userId, text, note, startOffset, endOffset } = parsed.data;
+  let userId: string;
+  try {
+    userId = await requireDbUserId();
+  } catch {
+    return { success: false, error: "Please sign in to save highlights." };
+  }
+
+  const { postId, text, note, startOffset, endOffset } = parsed.data;
 
   try {
     const highlight = await db.highlight.create({
@@ -31,7 +40,7 @@ export async function saveHighlightAction(input: CreateHighlightInput) {
         postId,
         userId,
         text,
-        note: note?.trim() || null,
+        note: note || null,
         startOffset,
         endOffset,
       },
@@ -42,22 +51,39 @@ export async function saveHighlightAction(input: CreateHighlightInput) {
     console.error("[saveHighlightAction] Error:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to preserve highlight",
+      error: "Failed to preserve highlight. Please try again.",
     };
   }
 }
 
 /**
- * Removes a highlight from the reader's Soulbook.
+ * Removes a highlight owned by the currently authenticated reader.
  */
-export async function deleteHighlightAction(highlightId: string, userId: string) {
+export async function deleteHighlightAction(highlightId: string) {
+  const parsed = highlightIdSchema.safeParse(highlightId);
+  if (!parsed.success) {
+    return { success: false, error: "Invalid highlight ID" };
+  }
+
+  let userId: string;
   try {
-    await db.highlight.deleteMany({
+    userId = await requireDbUserId();
+  } catch {
+    return { success: false, error: "Please sign in to continue." };
+  }
+
+  try {
+    const result = await db.highlight.deleteMany({
       where: {
-        id: highlightId,
+        id: parsed.data,
         userId,
       },
     });
+
+    if (result.count === 0) {
+      return { success: false, error: "Highlight not found or not permitted." };
+    }
+
     return { success: true };
   } catch (error) {
     console.error("[deleteHighlightAction] Error:", error);
@@ -66,10 +92,13 @@ export async function deleteHighlightAction(highlightId: string, userId: string)
 }
 
 /**
- * Fetches all highlights saved by a user with post titles and authors.
+ * Fetches all highlights saved by the currently authenticated user.
  */
-export async function getUserHighlights(userId: string) {
+export async function getUserHighlights() {
   try {
+    const userId = await getCurrentDbUserId();
+    if (!userId) return [];
+
     return await db.highlight.findMany({
       where: { userId },
       orderBy: { createdAt: "desc" },
@@ -95,4 +124,3 @@ export async function getUserHighlights(userId: string) {
     return [];
   }
 }
-

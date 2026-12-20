@@ -1,11 +1,14 @@
 import React from "react";
 import Link from "next/link";
-import { Sparkles, ArrowRight, BookOpen } from "lucide-react";
+import { Sparkles, ArrowRight, BookOpen, Users, MessageSquare } from "lucide-react";
 import { getNests } from "@/actions/nests";
+import { CreateNestForm } from "@/components/nests/CreateNestForm";
+
+export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Sanctuary Nests — SoulNest",
-  description: "Browse thematic nests where slow stories and mindful reflections gather.",
+  title: "Communities — SoulNest",
+  description: "Join topic-based discussion communities where deep stories and conversations gather.",
 };
 
 export default async function NestsPage() {
@@ -13,20 +16,20 @@ export default async function NestsPage() {
 
   return (
     <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-      {/* Header */}
-      <div className="text-center max-w-2xl mx-auto mb-12">
+      <div className="text-center max-w-2xl mx-auto mb-8">
         <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-[var(--accent-sage-subtle)] border border-[var(--border-subtle)] text-[var(--accent-sage)] shadow-xs mb-4">
           <Sparkles className="w-6 h-6" />
         </div>
         <h1 className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--text-primary)]">
-          Thematic Nests
+          Topic Communities
         </h1>
         <p className="mt-3 text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed">
-          Sanctuaries within the sanctuary. Explore curated spaces where stories of quiet solitude, slow ambition, and evergreen gardens find their kinship.
+          Join thoughtful groups to share essays, start discussions, and learn together.
         </p>
       </div>
 
-      {/* Grid of Nests */}
+      <CreateNestForm />
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {nests.map((nest) => (
           <Link
@@ -43,9 +46,19 @@ export default async function NestsPage() {
                   <h2 className="font-serif text-xl font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-sage)] transition-colors">
                     {nest.name}
                   </h2>
-                  <div className="flex items-center gap-2 mt-1 text-xs text-[var(--text-muted)]">
-                    <BookOpen className="w-3.5 h-3.5" />
-                    <span>{nest._count?.posts || 0} stories published</span>
+                  <div className="flex flex-wrap items-center gap-3 mt-1 text-xs text-[var(--text-muted)]">
+                    <span className="flex items-center gap-1">
+                      <BookOpen className="w-3.5 h-3.5" />
+                      {nest._count?.posts || 0} stories
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Users className="w-3.5 h-3.5" />
+                      {nest._count?.members || 0} members
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      {nest._count?.discussions || 0} threads
+                    </span>
                   </div>
                 </div>
               </div>
@@ -63,4 +76,3 @@ export default async function NestsPage() {
     </main>
   );
 }
-

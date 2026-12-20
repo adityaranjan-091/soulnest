@@ -17,6 +17,7 @@ datasource db {
 
 enum PostStatus {
   DRAFT
+  SCHEDULED
   PUBLISHED
 }
 
@@ -33,6 +34,28 @@ enum ReactionType {
   RAINY_DAY_BOOKMARK
 }
 
+enum NotificationType {
+  FOLLOW
+  REACTION
+  COMMENT
+  REPLY
+  REPOST
+  NEST_DISCUSSION
+}
+
+enum ReportTargetType {
+  USER
+  POST
+  COMMENT
+}
+
+enum ReportStatus {
+  OPEN
+  REVIEWED
+  RESOLVED
+  DISMISSED
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // User
 // ──────────────────────────────────────────────────────────────────────────────
@@ -44,19 +67,62 @@ model User {
   displayName String
   bio         String?
   avatarUrl   String?
+  interests   String[] @default([])
   socialLinks Json?    // { twitter: "...", github: "...", website: "..." }
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  // Relations
-  posts      Post[]
-  comments   Comment[]
-  reactions  Reaction[]
-  highlights Highlight[]
-  nests      Nest[]      @relation("NestMembers")
+  // Content & community relations
+  posts       Post[]
+  comments    Comment[]
+  reactions   Reaction[]
+  highlights  Highlight[]
+  reposts     Repost[]
+  nests       Nest[]           @relation("NestMembers")
+  discussions NestDiscussion[]
+  postViews   PostView[]
+
+  // Social graph
+  followers Follow[] @relation("UserFollowers")
+  following Follow[] @relation("UserFollowing")
+
+  // Bookmarks & collections
+  bookmarkCollections BookmarkCollection[]
+  bookmarkItems       BookmarkItem[]
+
+  // Notifications
+  notifications      Notification[] @relation("NotificationRecipient")
+  actedNotifications Notification[] @relation("NotificationActor")
+
+  // Moderation
+  reportsFiled    Report[]    @relation("ReportReporter")
+  blocksInitiated UserBlock[] @relation("Blocker")
+  blocksReceived  UserBlock[] @relation("Blocked")
+  mutesInitiated  UserMute[]  @relation("Muter")
+  mutesReceived   UserMute[]  @relation("Muted")
 
   @@map("users")
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Follow (social graph)
+// ──────────────────────────────────────────────────────────────────────────────
+
+model Follow {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  follower   User   @relation("UserFollowing", fields: [followerId], references: [id], onDelete: Cascade)
+  followerId String
+
+  following   User   @relation("UserFollowers", fields: [followingId], references: [id], onDelete: Cascade)
+  followingId String
+
+  @@unique([followerId, followingId])
+  @@index([followingId, createdAt])
+  @@index([followerId, createdAt])
+  @@map("follows")
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -64,21 +130,27 @@ model User {
 // ──────────────────────────────────────────────────────────────────────────────
 
 model Post {
-  id            String     @id @default(cuid())
-  title         String
-  slug          String     @unique
-  content       Json       // Structured TipTap/ProseMirror JSON for the editor
-  contentHtml   String     // Pre-rendered HTML for fast SSR reads
-  excerpt       String?    // Auto-generated or manual summary
-  coverImageUrl String?
-  readingTime   Int        @default(0) // Estimated minutes
-  status        PostStatus @default(DRAFT)
-  moodTag       MoodTag    @default(REFLECTIVE)
-  featured      Boolean    @default(false)
+  id              String     @id @default(cuid())
+  title           String
+  slug            String     @unique
+  content         Json       // Structured editor metadata / markdown source
+  contentHtml     String     // Markdown body rendered safely on SSR/client
+  excerpt         String?    // Auto-generated or manual summary
+  coverImageUrl   String?
+  hashtags        String[]   @default([])
+  readingTime     Int        @default(0) // Estimated minutes
+  status          PostStatus @default(DRAFT)
+  moodTag         MoodTag    @default(REFLECTIVE)
+  featured        Boolean    @default(false)
+  viewsCount      Int        @default(0)
+  sharesCount     Int        @default(0)
+  repostsCount    Int        @default(0)
 
-  publishedAt DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  scheduledFor    DateTime?
+  lastAutosavedAt DateTime?
+  publishedAt     DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
 
   // Relations
   author   User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
@@ -87,12 +159,57 @@ model Post {
   nest   Nest?   @relation(fields: [nestId], references: [id], onDelete: SetNull)
   nestId String?
 
-  comments   Comment[]
-  reactions  Reaction[]
-  highlights Highlight[]
+  comments      Comment[]
+  reactions     Reaction[]
+  highlights    Highlight[]
+  reposts       Repost[]
+  bookmarkItems BookmarkItem[]
+  views         PostView[]
 
   @@index([status, publishedAt])
+  @@index([status, scheduledFor])
+  @@index([authorId, status])
+  @@index([nestId, status])
   @@map("posts")
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// PostView (analytics)
+// ──────────────────────────────────────────────────────────────────────────────
+
+model PostView {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  post   Post   @relation(fields: [postId], references: [id], onDelete: Cascade)
+  postId String
+
+  viewer   User?   @relation(fields: [viewerId], references: [id], onDelete: SetNull)
+  viewerId String?
+
+  @@index([postId, createdAt])
+  @@map("post_views")
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Repost
+// ──────────────────────────────────────────────────────────────────────────────
+
+model Repost {
+  id        String   @id @default(cuid())
+  note      String?
+  createdAt DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String
+
+  post   Post   @relation(fields: [postId], references: [id], onDelete: Cascade)
+  postId String
+
+  @@unique([userId, postId])
+  @@index([postId, createdAt])
+  @@index([userId, createdAt])
+  @@map("reposts")
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -110,10 +227,36 @@ model Nest {
   updatedAt DateTime @updatedAt
 
   // Relations
-  posts   Post[]
-  members User[] @relation("NestMembers")
+  posts       Post[]
+  members     User[]           @relation("NestMembers")
+  discussions NestDiscussion[]
 
   @@map("nests")
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// NestDiscussion (community topic threads & replies)
+// ──────────────────────────────────────────────────────────────────────────────
+
+model NestDiscussion {
+  id        String   @id @default(cuid())
+  title     String?
+  body      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  nest   Nest   @relation(fields: [nestId], references: [id], onDelete: Cascade)
+  nestId String
+
+  author   User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  authorId String
+
+  parent   NestDiscussion?  @relation("DiscussionReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  parentId String?
+  replies  NestDiscussion[] @relation("DiscussionReplies")
+
+  @@index([nestId, createdAt])
+  @@map("nest_discussions")
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -135,7 +278,48 @@ model Reaction {
 
   // One reaction per type per user per post
   @@unique([userId, postId, type])
+  @@index([userId, type])
+  @@index([postId, createdAt])
   @@map("reactions")
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Bookmark Collections
+// ──────────────────────────────────────────────────────────────────────────────
+
+model BookmarkCollection {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String
+
+  items BookmarkItem[]
+
+  @@unique([userId, name])
+  @@index([userId, createdAt])
+  @@map("bookmark_collections")
+}
+
+model BookmarkItem {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  collection   BookmarkCollection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  collectionId String
+
+  post   Post   @relation(fields: [postId], references: [id], onDelete: Cascade)
+  postId String
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String
+
+  @@unique([collectionId, postId])
+  @@index([userId, postId])
+  @@map("bookmark_items")
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -143,11 +327,11 @@ model Reaction {
 // ──────────────────────────────────────────────────────────────────────────────
 
 model Highlight {
-  id          String @id @default(cuid())
-  text        String // The highlighted text snippet
+  id          String  @id @default(cuid())
+  text        String  // The highlighted text snippet
   note        String? // Optional personal annotation
-  startOffset Int    // Character offset start in contentHtml
-  endOffset   Int    // Character offset end in contentHtml
+  startOffset Int     // Character offset start in contentHtml
+  endOffset   Int     // Character offset end in contentHtml
 
   createdAt DateTime @default(now())
 
@@ -187,4 +371,78 @@ model Comment {
 
   @@index([postId, createdAt])
   @@map("comments")
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Notification (real-time activity updates via Supabase Realtime)
+// ──────────────────────────────────────────────────────────────────────────────
+
+model Notification {
+  id        String           @id @default(cuid())
+  type      NotificationType
+  title     String
+  message   String
+  href      String
+  read      Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  recipient   User   @relation("NotificationRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  recipientId String
+
+  actor   User?   @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actorId String?
+
+  @@index([recipientId, read, createdAt])
+  @@map("notifications")
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Moderation (Report, Block, Mute)
+// ──────────────────────────────────────────────────────────────────────────────
+
+model Report {
+  id         String           @id @default(cuid())
+  targetType ReportTargetType
+  targetId   String
+  reason     String
+  details    String?
+  status     ReportStatus     @default(OPEN)
+  createdAt  DateTime         @default(now())
+
+  reporter   User   @relation("ReportReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  reporterId String
+
+  @@index([reporterId, createdAt])
+  @@index([status, createdAt])
+  @@map("reports")
+}
+
+model UserBlock {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  blocker   User   @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blockerId String
+
+  blocked   User   @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+  blockedId String
+
+  @@unique([blockerId, blockedId])
+  @@index([blockedId])
+  @@map("user_blocks")
+}
+
+model UserMute {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+
+  muter   User   @relation("Muter", fields: [muterId], references: [id], onDelete: Cascade)
+  muterId String
+
+  muted   User   @relation("Muted", fields: [mutedId], references: [id], onDelete: Cascade)
+  mutedId String
+
+  @@unique([muterId, mutedId])
+  @@index([mutedId])
+  @@map("user_mutes")
 }

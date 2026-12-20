@@ -54,7 +54,6 @@ export function HighlightPopover({ postId }: HighlightPopoverProps) {
     setIsSaving(true);
     const res = await saveHighlightAction({
       postId,
-      userId: dbUser.id,
       text: selectedText,
       note: null,
       startOffset: 0,
