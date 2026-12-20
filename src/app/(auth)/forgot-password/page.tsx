@@ -4,7 +4,6 @@ import React, { useState, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
-  Feather,
   Mail,
   ArrowLeft,
   ArrowRight,
@@ -12,6 +11,7 @@ import {
   CheckCircle2,
   Loader2,
 } from "lucide-react";
+import { SoulNestLogo } from "@/components/brand/SoulNestLogo";
 import { useAuth } from "@/context/AuthContext";
 
 function ForgotPasswordForm() {
@@ -52,8 +52,8 @@ function ForgotPasswordForm() {
   return (
     <div className="w-full max-w-md mx-auto">
       <div className="text-center mb-8">
-        <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[var(--accent-sage-subtle)] border border-[var(--border-subtle)] text-[var(--accent-sage)] shadow-xs mb-4">
-          <Feather className="w-7 h-7" />
+        <div className="inline-flex mb-4">
+          <SoulNestLogo className="w-14 h-14 rounded-2xl shadow-xs" />
         </div>
         <h1 className="font-serif text-3xl font-semibold tracking-tight text-[var(--text-primary)]">
           Recover your key

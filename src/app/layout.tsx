@@ -25,7 +25,11 @@ export const metadata: Metadata = {
   description:
     "A cozy, human-centric sanctuary for reflective essays, vulnerable narratives, digital gardens, and soulful reading.",
   icons: {
-    icon: "/favicon.ico",
+    icon: [
+      { url: "/soulnest-logo.svg", type: "image/svg+xml" },
+    ],
+    shortcut: "/soulnest-logo.svg",
+    apple: "/soulnest-logo.svg",
   },
 };
 

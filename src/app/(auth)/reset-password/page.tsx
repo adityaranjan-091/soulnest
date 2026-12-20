@@ -4,7 +4,6 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Feather,
   Lock,
   Eye,
   EyeOff,
@@ -13,6 +12,7 @@ import {
   CheckCircle2,
   Loader2,
 } from "lucide-react";
+import { SoulNestLogo } from "@/components/brand/SoulNestLogo";
 import { useAuth } from "@/context/AuthContext";
 
 export default function ResetPasswordPage() {
@@ -61,8 +61,8 @@ export default function ResetPasswordPage() {
     <main className="flex-1 flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
       <div className="w-full max-w-md mx-auto">
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-[var(--accent-sage-subtle)] border border-[var(--border-subtle)] text-[var(--accent-sage)] shadow-xs mb-4">
-            <Feather className="w-7 h-7" />
+          <div className="inline-flex mb-4">
+            <SoulNestLogo className="w-14 h-14 rounded-2xl shadow-xs" />
           </div>
           <h1 className="font-serif text-3xl font-semibold tracking-tight text-[var(--text-primary)]">
             Set a new key

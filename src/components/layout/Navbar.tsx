@@ -3,7 +3,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import {
-  Feather,
   Compass,
   Search,
   Sparkles,
@@ -18,6 +17,7 @@ import {
   Settings,
   Bell,
 } from "lucide-react";
+import { SoulNestLogo } from "@/components/brand/SoulNestLogo";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 import { AmbientPlayer } from "./AmbientPlayer";
 import { NotificationBell } from "./NotificationBell";
@@ -83,10 +83,7 @@ export function Navbar() {
           {/* Brand Logo */}
           <div className="flex items-center gap-6">
             <Link href="/" className="group flex items-center gap-2.5 no-underline">
-              <div className="relative flex items-center justify-center w-9 h-9 rounded-xl bg-[var(--accent-sage-subtle)] border border-[var(--border-subtle)] text-[var(--accent-sage)] shadow-xs transition-transform duration-200 group-hover:scale-105">
-                <Feather className="w-5 h-5 transition-transform duration-300 group-hover:-rotate-12" />
-                <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-[var(--accent-terracotta)]" />
-              </div>
+              <SoulNestLogo className="w-9 h-9 shadow-xs transition-transform duration-200 group-hover:scale-105 group-hover:-rotate-3 rounded-xl" />
               <div className="flex flex-col">
                 <span className="font-serif text-xl font-bold tracking-tight text-[var(--text-primary)]">
                   SoulNest

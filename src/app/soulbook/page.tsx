@@ -17,6 +17,7 @@ import {
   CalendarClock,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import { SoulNestLogo } from "@/components/brand/SoulNestLogo";
 import { getUserBookmarks } from "@/actions/reactions";
 import { getUserHighlights, deleteHighlightAction } from "@/actions/highlights";
 import { deletePostAction, getUserStories } from "@/actions/posts";
@@ -222,9 +223,12 @@ export default function SoulbookPage() {
   return (
     <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-16">
       <div className="text-center sm:text-left mb-10">
-        <div className="flex items-center justify-center sm:justify-start gap-2 text-xs font-semibold text-[var(--accent-sage)] uppercase tracking-wider mb-2">
-          <BookMarked className="w-4 h-4" />
-          <span>Personal Sanctuary</span>
+        <div className="flex items-center justify-center sm:justify-start gap-2.5 mb-3">
+          <SoulNestLogo className="w-8 h-8 rounded-xl shadow-xs" />
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-sage)] uppercase tracking-wider">
+            <BookMarked className="w-3.5 h-3.5" />
+            <span>Personal Sanctuary</span>
+          </div>
         </div>
         <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[var(--text-primary)]">
           {dbUser?.displayName || "My"} Soulbook
