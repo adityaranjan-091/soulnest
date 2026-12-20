@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { Sparkles, Brain, Bookmark, Loader2 } from "lucide-react";
-import { ReactionType } from "@prisma/client";
+import type { ReactionTypeValue } from "@/lib/constants";
 import { toggleReactionAction } from "@/actions/reactions";
 import { useAuth } from "@/context/AuthContext";
 
@@ -29,9 +29,9 @@ export function ReactionsBar({
 
   const [counts, setCounts] = useState(initialCounts);
   const [userReactions, setUserReactions] = useState(initialUserReactions);
-  const [loadingType, setLoadingType] = useState<ReactionType | null>(null);
+  const [loadingType, setLoadingType] = useState<ReactionTypeValue | null>(null);
 
-  const handleToggle = async (type: ReactionType) => {
+  const handleToggle = async (type: ReactionTypeValue) => {
     if (!user || !dbUser) {
       alert("Please sign in to share a soulful reaction.");
       return;
@@ -49,19 +49,19 @@ export function ReactionsBar({
     if (res.success) {
       const isNowActive = res.active ?? false;
 
-      if (type === ReactionType.TOUCHED_SOUL) {
+      if (type === "TOUCHED_SOUL") {
         setUserReactions((prev) => ({ ...prev, touched: isNowActive }));
         setCounts((prev) => ({
           ...prev,
           touched: prev.touched + (isNowActive ? 1 : -1),
         }));
-      } else if (type === ReactionType.MADE_ME_THINK) {
+      } else if (type === "MADE_ME_THINK") {
         setUserReactions((prev) => ({ ...prev, think: isNowActive }));
         setCounts((prev) => ({
           ...prev,
           think: prev.think + (isNowActive ? 1 : -1),
         }));
-      } else if (type === ReactionType.RAINY_DAY_BOOKMARK) {
+      } else if (type === "RAINY_DAY_BOOKMARK") {
         setUserReactions((prev) => ({ ...prev, bookmark: isNowActive }));
         setCounts((prev) => ({
           ...prev,
@@ -71,9 +71,17 @@ export function ReactionsBar({
     }
   };
 
-  const reactionButtons = [
+  const reactionButtons: Array<{
+    type: ReactionTypeValue;
+    label: string;
+    icon: typeof Sparkles;
+    count: number;
+    active: boolean;
+    color: string;
+    activeClass: string;
+  }> = [
     {
-      type: ReactionType.TOUCHED_SOUL,
+      type: "TOUCHED_SOUL",
       label: "Touched my soul",
       icon: Sparkles,
       count: counts.touched,
@@ -82,7 +90,7 @@ export function ReactionsBar({
       activeClass: "bg-[var(--accent-sage-subtle)] text-[var(--accent-sage)] border-[var(--accent-sage)]/40 shadow-xs",
     },
     {
-      type: ReactionType.MADE_ME_THINK,
+      type: "MADE_ME_THINK",
       label: "Made me think",
       icon: Brain,
       count: counts.think,
@@ -91,7 +99,7 @@ export function ReactionsBar({
       activeClass: "bg-[var(--accent-amber)]/10 text-[var(--accent-amber)] border-[var(--accent-amber)]/40 shadow-xs",
     },
     {
-      type: ReactionType.RAINY_DAY_BOOKMARK,
+      type: "RAINY_DAY_BOOKMARK",
       label: "Rainy day bookmark",
       icon: Bookmark,
       count: counts.bookmark,

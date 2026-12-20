@@ -3,12 +3,13 @@
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { NotificationType, ReactionType } from "@prisma/client";
+import { REACTION_TYPES } from "@/lib/constants";
 import { getCurrentDbUserId, requireDbUserId } from "@/lib/supabase/profile";
 import { createNotification } from "@/lib/notifications";
 
 const toggleReactionSchema = z.object({
   postId: z.string().min(1, "Post ID is required"),
-  type: z.nativeEnum(ReactionType),
+  type: z.enum(REACTION_TYPES),
 });
 
 export type ToggleReactionInput = z.infer<typeof toggleReactionSchema>;

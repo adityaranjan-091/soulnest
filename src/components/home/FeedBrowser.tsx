@@ -14,9 +14,8 @@ import {
   Loader2,
   Hash,
 } from "lucide-react";
-import type { MoodTag } from "@prisma/client";
 import { getPersonalizedFeed, type FeedMode, type FeedStoryItem } from "@/actions/feed";
-import { MOOD_OPTIONS, formatMoodLabel } from "@/lib/constants";
+import { MOOD_OPTIONS, formatMoodLabel, type MoodTagValue } from "@/lib/constants";
 
 interface FeedBrowserProps {
   initialStories: FeedStoryItem[];
@@ -25,12 +24,12 @@ interface FeedBrowserProps {
 
 export function FeedBrowser({ initialStories, initialMode = "recommended" }: FeedBrowserProps) {
   const [mode, setMode] = useState<FeedMode>(initialMode);
-  const [selectedMood, setSelectedMood] = useState<MoodTag | "">("");
+  const [selectedMood, setSelectedMood] = useState<MoodTagValue | "">("");
   const [stories, setStories] = useState<FeedStoryItem[]>(initialStories);
   const [requiresAuth, setRequiresAuth] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  const loadFeed = async (nextMode: FeedMode, nextMood: MoodTag | "") => {
+  const loadFeed = async (nextMode: FeedMode, nextMood: MoodTagValue | "") => {
     setMode(nextMode);
     setSelectedMood(nextMood);
     setLoading(true);
@@ -92,7 +91,7 @@ export function FeedBrowser({ initialStories, initialMode = "recommended" }: Fee
             <button
               key={m.value}
               type="button"
-              onClick={() => void loadFeed(mode, m.value as MoodTag)}
+              onClick={() => void loadFeed(mode, m.value)}
               className={`px-3 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
                 selectedMood === m.value
                   ? "bg-[var(--accent-sage-subtle)] text-[var(--accent-sage)] border border-[var(--accent-sage)]/30"
